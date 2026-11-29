@@ -482,3 +482,18 @@ document.addEventListener("copy", e => {
   e.clipboardData.setData("text/plain", box.textContent.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim());
   e.preventDefault();
 });
+
+// colar texto copiado com furigana (de qualquer lugar): tira a leitura pequena antes de entrar na caixa
+document.addEventListener("paste", e => {
+  const t = e.target;
+  if (!t || !(t.tagName === "TEXTAREA" || t.tagName === "INPUT")) return;
+  const html = e.clipboardData && e.clipboardData.getData("text/html");
+  if (!html || !/<rt[\s>]/i.test(html)) return;
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  doc.querySelectorAll("rt, rp, script, style").forEach(n => n.remove());
+  const text = (doc.body.textContent || "").replace(/\s+/g, " ").trim();
+  if (!text) return;
+  e.preventDefault();
+  t.setRangeText(text, t.selectionStart ?? t.value.length, t.selectionEnd ?? t.value.length, "end");
+  t.dispatchEvent(new Event("input", { bubbles: true }));
+});
