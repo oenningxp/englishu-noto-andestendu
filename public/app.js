@@ -468,3 +468,17 @@ $("#fPw").addEventListener("submit", async e => {
 $("#logout").addEventListener("click", async () => { stopSpeak(); await api("logout", {}).catch(() => {}); showLogin(); });
 
 api("me").then(d => d.user ? showApp(d) : showLogin()).catch(() => showLogin());
+
+// copiar texto com furigana: leva só o texto (sem a leitura pequena por cima), pra colar e responder certinho
+document.addEventListener("copy", e => {
+  const sel = getSelection();
+  if (!sel || sel.isCollapsed || !sel.rangeCount) return;
+  const box = document.createElement("div");
+  for (let i = 0; i < sel.rangeCount; i++) box.appendChild(sel.getRangeAt(i).cloneContents());
+  if (!box.querySelector("rt, rp")) return;
+  box.querySelectorAll("rt, rp").forEach(n => n.remove());
+  box.querySelectorAll("br").forEach(n => n.replaceWith("\n"));
+  box.querySelectorAll("p, div, li").forEach(n => n.append("\n"));
+  e.clipboardData.setData("text/plain", box.textContent.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim());
+  e.preventDefault();
+});
