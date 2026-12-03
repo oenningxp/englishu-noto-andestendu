@@ -48,7 +48,8 @@ const LOCAL_SEED = [
   ["wictor", "Wictor", "7uJWuM7MQlU2UxdKfFbrbQ", "OsbHBSoXmJZOPYLndgj4TdHuM6U6tI5YEcDL076Kroo"],
   ["rodrigo", "Rodrigo", "Lv7eKAldfKdNeNcQesyOGg", "zTGgxM9QgTNTlClw-dQmzNYkvtO80VbGsNn_THTF9Mg"],
   ["jackson", "Jackson", "6pOgwioFKrSKCGWNEYsH6w", "Gvz70r4biEK0WEoUrMnY7RHW3wCdJyM8GMTD212VmLU"],
-  ["moreira", "Moreira", "UZ41XwaIHfwCaFTY_mMPPg", "87ikouf7ND8hWIU1lm6e5Ra3bjnKczRU6V0PKCINURQ"]
+  ["moreira", "Moreira", "UZ41XwaIHfwCaFTY_mMPPg", "87ikouf7ND8hWIU1lm6e5Ra3bjnKczRU6V0PKCINURQ"],
+  ["victor", "Victor", "Jk3cBH7rd9Y4Ahl09xUVwg", "xEeho1QQnPeoMzSSK3xYYewobLC2XIZE4L7KtFD5f4Y"]
 ]; // [usuário, nome, sal, hash] — senha inicial 123456
 
 // ---------- tabelas do Papo (as contas são as do Gothic, tabela users, só leitura)
