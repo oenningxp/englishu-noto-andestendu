@@ -48,11 +48,11 @@ const LOCAL_SEED = [
   ["wictor", "Wictor", "7uJWuM7MQlU2UxdKfFbrbQ", "OsbHBSoXmJZOPYLndgj4TdHuM6U6tI5YEcDL076Kroo"],
   ["rodrigo", "Rodrigo", "Lv7eKAldfKdNeNcQesyOGg", "zTGgxM9QgTNTlClw-dQmzNYkvtO80VbGsNn_THTF9Mg"],
   ["jackson", "Jackson", "6pOgwioFKrSKCGWNEYsH6w", "Gvz70r4biEK0WEoUrMnY7RHW3wCdJyM8GMTD212VmLU"],
-  ["moreira", "Moreira", "UZ41XwaIHfwCaFTY_mMPPg", "87ikouf7ND8hWIU1lm6e5Ra3bjnKczRU6V0PKCINURQ"],
-  ["victor", "Victor", "Jk3cBH7rd9Y4Ahl09xUVwg", "xEeho1QQnPeoMzSSK3xYYewobLC2XIZE4L7KtFD5f4Y"]
+  ["moreira", "Moreira", "UZ41XwaIHfwCaFTY_mMPPg", "87ikouf7ND8hWIU1lm6e5Ra3bjnKczRU6V0PKCINURQ"]
 ]; // [usuário, nome, sal, hash] — senha inicial 123456
 
 // ---------- tabelas do Papo (as contas são as do Gothic, tabela users, só leitura)
+const LOCAL_REMOVED = ["victor"];
 let ready = false;
 async function ensureTables(env) {
   if (ready) return;
@@ -68,6 +68,8 @@ async function ensureTables(env) {
   ]);
   try { await env.DB.prepare("ALTER TABLE papo_chats ADD COLUMN lang TEXT NOT NULL DEFAULT 'en'").run(); } catch { /* já existe */ }
   await env.DB.batch(LOCAL_SEED.map(([u, n, salt, hash]) => env.DB.prepare("INSERT OR IGNORE INTO papo_users (id,username,nick,pass_hash,pass_salt,created_at) VALUES (?,?,?,?,?,?)").bind("p_" + u, u, n, hash, salt, Date.now())));
+  // contas só do Englishu apagadas (a pessoa já tinha conta do Gothic): some a conta e as sessões abertas dela
+  await env.DB.batch(LOCAL_REMOVED.flatMap(u => [env.DB.prepare("DELETE FROM papo_sessions WHERE user_id = ?").bind("p_" + u), env.DB.prepare("DELETE FROM papo_users WHERE id = ?").bind("p_" + u)]));
   ready = true;
 }
 
