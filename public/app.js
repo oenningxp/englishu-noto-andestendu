@@ -256,35 +256,70 @@ function send(text, spoken, unsure) {
 
 // ---------- voz do Sam
 const audioCache = new Map(); let player = null;
-function stopSpeak() { try { player && player.pause(); } catch {} try { speechSynthesis.cancel(); } catch {} }
+let speakGen = 0; // cada fala nova cancela a anterior (inclusive uma fala em vários pedaços)
+function stopSpeak() { speakGen++; try { player && player.pause(); } catch {} try { speechSynthesis.cancel(); } catch {} }
+const VOICE_LANG = { en: "en-US", ja: "ja-JP", es: "es-MX", pt: "pt-BR" };
+// uma frase na voz do aparelho, num idioma; termina quando acaba de falar
+function sayOnce(text, L, rate, rage) {
+  const u = new SpeechSynthesisUtterance(text); u.lang = L; u.rate = rate;
+  if (rage === 2) u.pitch = 1.15; // berro: um pouco mais agudo (mais que isso fica voz de esquilo)
+  const voices = speechSynthesis.getVoices(), same = v => v.lang === L || v.lang === L.replace("-", "_");
+  // prefere as vozes mais naturais (Google / "Natural" / "Online") do idioma
+  const good = v => /google|natural|online|premium|enhanced/i.test(v.name);
+  const v = voices.find(v => same(v) && good(v)) || voices.find(same) || voices.find(v => v.lang.toLowerCase().startsWith(L.slice(0, 2))); if (v) u.voice = v;
+  if (L === "ja-JP" && voices.length && !v) setStatus("Sem voz japonesa no aparelho. No Android: Configurações → Idioma → Saída de texto para fala → Google → instalar Japonês.");
+  return new Promise(res => { u.onend = res; u.onerror = res; setTimeout(res, 2000 + text.length * 150); speechSynthesis.speak(u); });
+}
+// quiz bravo: a bronca é em português e as palavras ensinadas no idioma do professor. Cada pedaço vai na voz certa:
+// japonês = trechos com kana/kanji (o romaji entre parênteses não é lido); inglês/espanhol = o que vem entre aspas.
+const JA_RUN = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}ー〜]+(?:[\s、。！？!?]*[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}ー〜]+)*/gu;
+function quizParts(text) {
+  let t = String(text).replace(/\p{Extended_Pictographic}\uFE0F?/gu, "") // emojis: a voz leria o nome deles
+    .replace(/\b\p{Lu}{2,}\b/gu, w => w.toLowerCase()); // MAIÚSCULAS: algumas vozes soletram letra por letra
+  const out = [], push = (txt, l) => {
+    txt = txt.replace(/\s+/g, " ").trim(); if (!/[\p{L}\p{N}]/u.test(txt)) return;
+    const prev = out[out.length - 1]; if (prev && prev.l === l) prev.txt += " " + txt; else out.push({ txt, l }); // junta pedaços seguidos da mesma voz
+  };
+  if (lang === "ja") {
+    t = t.replace(/([\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}ー〜」』])\s*[（(][^()（）]*[)）]/gu, "$1"); // tira o (romaji)
+    let last = 0;
+    for (const m of t.matchAll(JA_RUN)) { push(t.slice(last, m.index), "pt"); push(m[0], "ja"); last = m.index + m[0].length; }
+    push(t.slice(last), "pt");
+  } else {
+    let last = 0;
+    for (const m of t.matchAll(/["“”«»]([^"“”«»]+)["“”«»]/g)) {
+      const pre = t.slice(Math.max(0, m.index - 40), m.index);
+      // aspas logo depois de "Como se diz" são a palavra em português; as outras, a palavra ensinada
+      push(t.slice(last, m.index), "pt"); push(m[1], /como se diz\s*$/i.test(pre) ? "pt" : lang); last = m.index + m[0].length;
+    }
+    push(t.slice(last), "pt");
+  }
+  return out;
+}
 // fala o texto; a promessa termina quando a fala acaba (ou é interrompida)
-// modo bravo: o quiz fala em português (quiz) e a explosão (rage 2) sai mais rápida e aguda, tipo berro
+// modo bravo: o quiz mistura português com o idioma, e a explosão (rage 2) sai mais rápida, tipo berro
 const speakMsg = m => m && speak(m.text, m.rage, m.quiz);
 async function speak(text, rage = 0, quiz = false) {
   if (!text) return; stopSpeak();
-  const fast = rage === 2 ? 1.15 : 1;
-  if (lang === "ja") text = plainJ(text);
+  const gen = speakGen, rate = Math.min(1.6, S.settings.rate * (rage === 2 ? 1.12 : 1));
+  // no quiz a palavra japonesa vem sozinha (sem frase em volta): lê pela leitura, que é o que a pessoa precisa ouvir
+  if (lang === "ja") text = quiz ? plainJ(text.replace(/\p{Script=Han}+[\p{Script=Hiragana}]*\{([^{}]*)\}/gu, "$1")) : plainJ(text);
+  if (quiz) { // voz do aparelho, um pedaço por vez
+    try { for (const p of quizParts(text)) { if (gen !== speakGen) return; await sayOnce(p.txt, VOICE_LANG[p.l], p.l === "pt" ? rate : S.settings.rate, p.l === "pt" ? rage : 0); } } catch {}
+    return;
+  }
   const key = lang + "|" + text;
-  if (S.settings.voice === "server" && !quiz && (lang === "en" || lang === "es")) {
+  if (S.settings.voice === "server" && (lang === "en" || lang === "es")) {
     try {
       let url = audioCache.get(key);
       if (!url) { url = URL.createObjectURL(await api("tts", { text })); audioCache.set(key, url); }
-      const a = player = new Audio(url); a.playbackRate = Math.min(1.6, S.settings.rate * fast);
+      if (gen !== speakGen) return;
+      const a = player = new Audio(url); a.playbackRate = rate;
       const done = new Promise(res => { a.onended = res; a.onpause = res; a.onerror = res; });
       await a.play(); await done; return;
     } catch { /* cai para a voz do aparelho */ }
   }
-  try {
-    const L = quiz ? "pt-BR" : ({ ja: "ja-JP", es: "es-MX" })[lang] || "en-US";
-    const u = new SpeechSynthesisUtterance(text); u.lang = L; u.rate = Math.min(1.6, S.settings.rate * fast); if (rage === 2) { u.pitch = 1.35; u.volume = 1; }
-    const voices = speechSynthesis.getVoices(), same = v => v.lang === L || v.lang === L.replace("-", "_");
-    // prefere as vozes mais naturais (Google / "Natural" / "Online") do idioma
-    const good = v => /google|natural|online|premium|enhanced/i.test(v.name);
-    const v = voices.find(v => same(v) && good(v)) || voices.find(same) || voices.find(v => v.lang.toLowerCase().startsWith(L.slice(0, 2))); if (v) u.voice = v;
-    if (lang === "ja" && !quiz && voices.length && !v) setStatus("Sem voz japonesa no aparelho. No Android: Configurações → Idioma → Saída de texto para fala → Google → instalar Japonês.");
-    const done = new Promise(res => { u.onend = res; u.onerror = res; setTimeout(res, 2000 + text.length * 120); });
-    speechSynthesis.speak(u); await done;
-  } catch {}
+  try { await sayOnce(text, VOICE_LANG[lang] || "en-US", rate, rage); } catch {}
 }
 
 // ---------- microfone: grava, vira WAV 16 kHz e manda para o Whisper
