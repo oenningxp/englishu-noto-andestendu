@@ -154,3 +154,10 @@ body.noromaji .romaji{display:none}
 
 /* furigana não entra na seleção/cópia */
 rt { user-select: none; -webkit-user-select: none; }
+
+/* modo bravo: fala irritada e explosão (a tela treme uma vez) */
+.rage .bub{box-shadow:inset 3px 0 0 #e5484d}
+.r2 .bub{background:#3b1013;color:#ffd7d7;font-size:1.12em;font-weight:700;letter-spacing:.01em}
+.shake{animation:shake .5s ease-in-out 2}
+@keyframes shake{0%,100%{transform:translateX(0)}20%{transform:translateX(-7px) rotate(-1deg)}40%{transform:translateX(7px) rotate(1deg)}60%{transform:translateX(-5px)}80%{transform:translateX(5px)}}
+@media(prefers-reduced-motion:reduce){.shake{animation:none}}

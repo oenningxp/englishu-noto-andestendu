@@ -190,6 +190,8 @@ for (const u of ["leticia", "isabella", "liane", "manoel", "vitoria", "maria", "
   const st = await loadState(envS, "race");
   assert.ok(st.msgs[0].fix && !st.msgs[0].pending, "a correção ficou"); assert.equal(st.msgs.length, 2);
 }
+// modo bravo fica salvo nos ajustes
+{ const r = await call("settings", { voice: "phone", rate: 1, auto: true, angry: true }); assert.equal((await r.json()).settings.angry, true); }
 // a conta local apagada não entra mais
 cookie = ""; assert.equal((await call("login", { username: "victor", password: "123456" })).status, 401);
 console.log("worker ok");

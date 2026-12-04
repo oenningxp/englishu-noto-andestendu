@@ -48,7 +48,7 @@ export async function talk(c, kind) {
   if (!r) fail(502, `O ${T.name} se enrolou na resposta. Tente de novo.`);
   if (r.topic_pt) st.topic = r.topic_pt;
   if (r.level) st.level = r.level;
-  st.msgs.push({ role: "ai", id: "m" + (++st.n), text: r.reply, pt: r.reply_pt, ...(r.romaji ? { romaji: r.romaji } : {}) });
+  st.msgs.push({ role: "ai", id: "m" + (++st.n), text: r.reply, pt: r.reply_pt, ...(r.romaji ? { romaji: r.romaji } : {}), ...(r.rage ? { rage: r.rage } : {}) });
   if (learner) learner.pending = Date.now();
   const res = await commit(c, st);
   if (!checkP) return res;
@@ -158,7 +158,7 @@ export async function reset({ env, sk }) {
 }
 export async function settings({ env, body, sk }) {
   const st = await loadState(env, sk), v = body || {};
-  st.settings = { voice: v.voice === "server" ? "server" : "phone", rate: Math.min(1.3, Math.max(0.7, +v.rate || 0.95)), auto: v.auto !== false, v: 2 };
+  st.settings = { voice: v.voice === "server" ? "server" : "phone", rate: Math.min(1.3, Math.max(0.7, +v.rate || 0.95)), auto: v.auto !== false, angry: v.angry === true, v: 2 };
   await saveState(env, sk, st);
   return json({ settings: st.settings });
 }

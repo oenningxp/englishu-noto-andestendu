@@ -2,7 +2,7 @@
 //   Groq (principal com PREFER_GROQ=1) → Gemini (reserva) → Cloudflare Workers AI (última reserva).
 // Sem PREFER_GROQ, a Cloudflare vem primeiro e os outros só entram quando a cota dela acaba (erro 4006).
 import { aiText } from "./tutor.js";
-import { parts, REPLY_SCHEMA, CHECK_SCHEMA, SUG_SCHEMA, checkPrompt, sugPrompt, parseReplyOnly, parseCheck, parseSug } from "./pipeline.js";
+import { parts, angryReply, angryCheck, REPLY_SCHEMA, CHECK_SCHEMA, SUG_SCHEMA, checkPrompt, sugPrompt, parseReplyOnly, parseCheck, parseSug } from "./pipeline.js";
 import { HttpError, errText } from "./http.js";
 import { utcDay, meterNeurons, meterExternal } from "./db.js";
 
@@ -157,8 +157,9 @@ export function tutorParts(T, nick) {
 }
 const replyModels = env => (env.REPLY_MODEL ? [env.REPLY_MODEL] : []);
 const sugModels = env => (env.SUG_MODEL ? [env.SUG_MODEL] : replyModels(env));
-export const askReply = (env, T, nick, st, opts, uid) => aiJson(env, tutorParts(T, nick).reply, T.buildPrompt(st, opts), REPLY_SCHEMA, parseReplyOnly(T.parseReply), 700, { models: replyModels(env), task: "resposta", uid });
-export const askCheck = (env, T, nick, st, unsure, uid) => aiJson(env, tutorParts(T, nick).check, checkPrompt(st, T.name, unsure, T.plain), CHECK_SCHEMA, parseCheck(T.parseReply), 1200, { effort: env.CHECK_EFFORT || "low", task: "correção", uid });
+const angry = st => !!(st.settings && st.settings.angry);
+export const askReply = (env, T, nick, st, opts, uid) => aiJson(env, tutorParts(T, nick).reply + (angry(st) ? angryReply(T.lang) : ""), T.buildPrompt(st, opts), REPLY_SCHEMA, parseReplyOnly(T.parseReply), 700, { models: replyModels(env), task: "resposta", uid });
+export const askCheck = (env, T, nick, st, unsure, uid) => aiJson(env, tutorParts(T, nick).check + (angry(st) ? angryCheck : ""), checkPrompt(st, T.name, unsure, T.plain), CHECK_SCHEMA, parseCheck(T.parseReply), 1200, { effort: env.CHECK_EFFORT || "low", task: "correção", uid });
 export const askSug = (env, T, nick, st, aiMsg, uid) => aiJson(env, tutorParts(T, nick).sug, sugPrompt(st, aiMsg, T.plain), SUG_SCHEMA, parseSug, 900, { models: sugModels(env), task: "sugestões", uid });
 export const askMoreSug = (env, T, st, aiMsg, uid) => aiJson(env, T.MORE_SUG_SYSTEM, T.moreSugPrompt(st, aiMsg), T.MORE_SUG_SCHEMA, T.parseMoreSug, 1200, { models: env.SUG_MODEL ? [env.SUG_MODEL] : [], task: "sugestões", uid });
 export const askExplain = (env, T, line, c, level, uid) => aiJson(env, T.EXPLAIN_SYSTEM, T.explainPrompt(line, c, level), T.EXPLAIN_SCHEMA, T.parseExplain, 900, { task: "explicações", uid });

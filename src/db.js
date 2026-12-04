@@ -47,7 +47,7 @@ export async function namesOf(env, ids) {
 // ---------- estado da conversa (fica no servidor: celular e computador veem a mesma; cada idioma tem a sua)
 export const MAX_MSGS = 200;
 export const stateKey = (lang, uid) => lang === "en" ? uid : lang + ":" + uid;
-export const blank = () => ({ msgs: [], topic: "", level: "", n: 0, chatId: null, dirty: false, settings: { voice: "phone", rate: 0.95, auto: true, v: 2 } });
+export const blank = () => ({ msgs: [], topic: "", level: "", n: 0, chatId: null, dirty: false, settings: { voice: "phone", rate: 0.95, auto: true, angry: false, v: 2 } });
 // conversa nova mantendo o que é da pessoa (nível e ajustes)
 export const fresh = st => ({ ...blank(), level: st.level, settings: st.settings });
 const readRaw = async (env, key) => {
