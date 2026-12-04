@@ -86,7 +86,7 @@ function applyLang() {
   $("#pSug").checked = sugOn(); $("#pSug").closest("label").hidden = lang !== "ja";
   $("#jaPrefs").hidden = lang !== "ja";
   $("#pFuri").checked = P.furi; $("#pRomaji").checked = P.romaji; $("#pPt").checked = P.ptAlways; $("#pKana").checked = P.kanaInput;
-  $("#voice").value = S.settings.voice; $("#rate").value = S.settings.rate; $("#rateV").textContent = S.settings.rate + "x"; $("#auto").checked = S.settings.auto; $("#angry").checked = !!S.settings.angry;
+  $("#voice").value = S.settings.voice; $("#rate").value = S.settings.rate; $("#rateV").textContent = S.settings.rate + "x"; $("#auto").checked = S.settings.auto; $("#angry").checked = !!S.settings.angry; refreshVoices();
   render();
 }
 async function switchLang(l) {
@@ -259,15 +259,35 @@ const audioCache = new Map(); let player = null;
 let speakGen = 0; // cada fala nova cancela a anterior (inclusive uma fala em vários pedaços)
 function stopSpeak() { speakGen++; try { player && player.pause(); } catch {} try { speechSynthesis.cancel(); } catch {} }
 const VOICE_LANG = { en: "en-US", ja: "ja-JP", es: "es-MX", pt: "pt-BR" };
+// ---------- vozes do aparelho
+// O iPhone traz vozes "de brincadeira" (Eddy, Rocko, Grandpa, Zarvox…) que soam robóticas: nunca escolhe essas sozinho.
+const NOVELTY = /^(eddy|flo|grandma|grandpa|reed|rocko|sandy|shelley|albert|bad news|bahh|bells|boing|bubbles|cellos|good news|jester|organ|superstar|trinoids|whisper|wobble|zarvox|fred|junior|kathy|ralph)\b/i;
+const NICE = /luciana|felipe|francisca|thalita|antonio|samantha|ava|allison|evan|nathan|zoe|kyoko|otoya|hattori|nanami|paulina|m[oó]nica|jorge|dalia/i;
+const voiceScore = v => (NOVELTY.test(v.name) ? -100 : 0) + (/premium|enhanced|melhorad|aprimorad|neural|natural|online/i.test(v.name) ? 50 : 0) + (/google/i.test(v.name) ? 30 : 0) + (NICE.test(v.name) ? 20 : 0);
+function voicesFor(L) {
+  let all = []; try { all = speechSynthesis.getVoices(); } catch {}
+  const same = all.filter(v => v.lang === L || v.lang === L.replace("-", "_"));
+  return (same.length ? same : all.filter(v => v.lang.toLowerCase().startsWith(L.slice(0, 2)))).sort((a, b) => voiceScore(b) - voiceScore(a));
+}
+// a voz escolhida em Ajustes (guardada neste aparelho) ou a melhor que o aparelho tiver
+const pickVoice = L => { const list = voicesFor(L), mine = store.get("voice_" + L, ""); return list.find(v => v.voiceURI === mine) || list[0] || null; };
+function fillVoices(sel, L) {
+  const list = voicesFor(L).filter(v => voiceScore(v) >= 0), mine = store.get("voice_" + L, "");
+  sel.innerHTML = `<option value="">Automática (a melhor do aparelho)</option>` + list.map(v => `<option value="${esc(v.voiceURI)}">${esc(v.name)}</option>`).join("");
+  sel.value = list.some(v => v.voiceURI === mine) ? mine : "";
+}
+const ttsLang = () => VOICE_LANG[lang] || "en-US";
+function refreshVoices() {
+  fillVoices($("#devVoice"), ttsLang()); fillVoices($("#ptVoice"), "pt-BR");
+  $("#ptVoiceRow").hidden = !(S && S.settings.angry);
+}
+try { speechSynthesis.addEventListener("voiceschanged", () => S && refreshVoices()); } catch {}
 // uma frase na voz do aparelho, num idioma; termina quando acaba de falar
 function sayOnce(text, L, rate, rage) {
   const u = new SpeechSynthesisUtterance(text); u.lang = L; u.rate = rate;
   if (rage === 2) u.pitch = 1.15; // berro: um pouco mais agudo (mais que isso fica voz de esquilo)
-  const voices = speechSynthesis.getVoices(), same = v => v.lang === L || v.lang === L.replace("-", "_");
-  // prefere as vozes mais naturais (Google / "Natural" / "Online") do idioma
-  const good = v => /google|natural|online|premium|enhanced/i.test(v.name);
-  const v = voices.find(v => same(v) && good(v)) || voices.find(same) || voices.find(v => v.lang.toLowerCase().startsWith(L.slice(0, 2))); if (v) u.voice = v;
-  if (L === "ja-JP" && voices.length && !v) setStatus("Sem voz japonesa no aparelho. No Android: Configurações → Idioma → Saída de texto para fala → Google → instalar Japonês.");
+  const v = pickVoice(L); if (v) u.voice = v;
+  if (L === "ja-JP" && speechSynthesis.getVoices().length && !v) setStatus("Sem voz japonesa no aparelho. No Android: Configurações → Idioma → Saída de texto para fala → Google → instalar Japonês.");
   return new Promise(res => { u.onend = res; u.onerror = res; setTimeout(res, 2000 + text.length * 150); speechSynthesis.speak(u); });
 }
 // quiz bravo: a bronca é em português e as palavras ensinadas no idioma do professor. Cada pedaço vai na voz certa:
@@ -486,7 +506,10 @@ $("#voice").addEventListener("change", e => { S.settings.voice = e.target.value;
 $("#rate").addEventListener("input", e => { S.settings.rate = +e.target.value; $("#rateV").textContent = S.settings.rate + "x"; });
 $("#rate").addEventListener("change", saveSettings);
 $("#auto").addEventListener("change", e => { S.settings.auto = e.target.checked; saveSettings(); });
-$("#angry").addEventListener("change", e => { S.settings.angry = e.target.checked; saveSettings(); setStatus(e.target.checked ? "Modo bravo ligado: o professor vira um quiz em português (\"como se diz…?\") e perde a paciência quando você erra. 😡" : "Modo bravo desligado. Voltou a conversa normal."); });
+// escolher a voz do aparelho (fica guardada só neste aparelho) e ouvir como ficou
+$("#devVoice").addEventListener("change", e => { store.set("voice_" + ttsLang(), e.target.value); stopSpeak(); sayOnce(({ ja: "こんにちは！ニイです。", es: "¡Hola! Así suena mi voz." })[lang] || "Hi! This is how I sound.", ttsLang(), S.settings.rate, 0); });
+$("#ptVoice").addEventListener("change", e => { store.set("voice_pt-BR", e.target.value); stopSpeak(); sayOnce("Porra, errou de novo! Presta atenção!", "pt-BR", S.settings.rate, 2); });
+$("#angry").addEventListener("change", e => { S.settings.angry = e.target.checked; saveSettings(); refreshVoices(); setStatus(e.target.checked ? "Modo bravo ligado: o professor vira um quiz em português (\"como se diz…?\") e perde a paciência quando você erra. 😡" : "Modo bravo desligado. Voltou a conversa normal."); });
 $("#skip").addEventListener("click", () => { if (S.msgs.length) talk("skip", {}); });
 $("#reset").addEventListener("click", () => { $("#set").classList.remove("on"); stopSpeak(); command("new"); });
 // conversas salvas (Ajustes)
