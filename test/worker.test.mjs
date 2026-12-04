@@ -181,4 +181,15 @@ await call("logout", {});
 assert.equal((await call("login", { username: "amanda", password: "123456" })).status, 401, "senha antiga não vale mais");
 assert.equal((await call("login", { username: "amanda", password: "nova1234" })).status, 200);
 for (const u of ["leticia", "isabella", "liane", "manoel", "vitoria", "maria", "wictor", "rodrigo", "jackson"]) { cookie = ""; assert.equal((await call("login", { username: u, password: "123456" })).status, 200, u); }
+// correção pronta em segundo plano não some quando outro pedido grava uma cópia antiga do estado
+{
+  const { saveState, loadState } = await import("../src/db.js");
+  const envS = { DB };
+  await saveState(envS, "race", { msgs: [{ id: "m1", role: "me", text: "x", fix: { items: [], corrected: "" } }], n: 1 });
+  await saveState(envS, "race", { msgs: [{ id: "m1", role: "me", text: "x", pending: 1 }, { id: "m2", role: "me", text: "y" }], n: 2 });
+  const st = await loadState(envS, "race");
+  assert.ok(st.msgs[0].fix && !st.msgs[0].pending, "a correção ficou"); assert.equal(st.msgs.length, 2);
+}
+// a conta local apagada não entra mais
+cookie = ""; assert.equal((await call("login", { username: "victor", password: "123456" })).status, 401);
 console.log("worker ok");

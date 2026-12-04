@@ -4,9 +4,10 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const TYPES = { grammar: "Gramática", pronunciation: "Pronúncia", vocab: "Vocabulário", register: "Formal × informal" };
 const chat = $("#chat"), main = $("#main"), inp = $("#inp"), mic = $("#mic"), statusEl = $("#status");
-let me = null, S = null, busy = false, waiting = "", sys = null, handsFree = false, practice = {}, rec = null, target = "chat";
+let me = null, S = null, busy = false, waiting = "", sys = null, practice = {}, rec = null, target = "chat";
+const pick = a => a[Math.floor(Math.random() * a.length)];
 const setStatus = t => { statusEl.textContent = t || ""; };
-// idioma: "en" = Sam (inglês americano), "ja" = Nii (japonês)
+// idioma: "en" = Sam (inglês americano), "ja" = Nii (japonês), "es" = Juan (espanhol)
 const store = { get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
 const LANGS = ["en", "ja", "es"];
 let lang = LANGS.includes(store.get("lang", "en")) ? store.get("lang", "en") : "en";
@@ -14,18 +15,34 @@ const P = Object.assign({ furi: true, romaji: true, ptAlways: true, kanaInput: t
 const NAME = () => ({ en: "Sam", ja: "Nii", es: "Juan" })[lang];
 // japonês: 私{わたし} vira <ruby>私<rt>わたし</rt></ruby> (furigana); tudo escapado
 const KANJI_END = /[\u3400-\u9fff\uf900-\ufaff々〆ヵヶ]+$/;
-function ruby(text) {
-  const t = String(text ?? ""); let out = "", last = 0; const re = /\{([^{}]*)\}/g; let m;
+// divide em pedaços: texto comum { text } e kanji com leitura { kanji, read }
+function rubyParts(text) {
+  const t = String(text ?? ""), out = [], re = /\{([^{}]*)\}/g; let last = 0, m;
   while ((m = re.exec(t))) {
     const chunk = t.slice(last, m.index), k = chunk.match(KANJI_END);
-    out += k ? esc(chunk.slice(0, k.index)) + `<ruby>${esc(k[0])}<rt>${esc(m[1])}</rt></ruby>` : esc(chunk);
+    if (k) { if (k.index) out.push({ text: chunk.slice(0, k.index) }); out.push({ kanji: k[0], read: m[1] }); }
+    else if (chunk) out.push({ text: chunk });
     last = re.lastIndex;
   }
-  return out + esc(t.slice(last));
+  if (last < t.length) out.push({ text: t.slice(last) });
+  return out;
 }
+const rubyHtml = p => `<ruby>${esc(p.kanji)}<rt>${esc(p.read)}</rt></ruby>`;
+const ruby = text => rubyParts(text).map(p => p.kanji ? rubyHtml(p) : esc(p.text)).join("");
 const plainJ = t => String(t ?? "").replace(/\{[^{}]*\}/g, "");
 const tx = t => lang === "ja" ? ruby(t) : esc(t);
 const rom = r => lang === "ja" && r ? `<span class="romaji">${esc(r)}</span>` : "";
+
+// troca o estado pelo que veio do servidor, mantendo o que é só da tela (tradução aberta/fechada)
+function adopt(state) {
+  const view = new Map((S ? S.msgs : []).filter(m => m.showPt !== undefined).map(m => [m.id, m.showPt]));
+  S = state; for (const m of S.msgs) if (view.has(m.id)) m.showPt = view.get(m.id);
+}
+// um pedido de cada vez: mostra "digitando…" e devolve os erros na barra de status
+async function busyCall(fn) {
+  if (busy) return; busy = true; render(); setStatus("");
+  try { await fn(); } catch (x) { setStatus(x.message); } finally { busy = false; render(); }
+}
 
 async function api(path, body, raw) {
   const opt = { method: body === undefined ? "GET" : "POST", credentials: "same-origin", headers: {} };
@@ -73,7 +90,7 @@ function applyLang() {
 }
 async function switchLang(l) {
   if (l === lang || busy) return;
-  if (rec) await stopRec(); stopSpeak(); handsFree = false; sys = null; practice = {}; setStatus("");
+  if (rec) await stopRec(); stopSpeak(); sys = null; practice = {}; setStatus("");
   lang = l; store.set("lang", l); busy = true; applyLang();
   try { const d = await api("me"); busy = false; if (d.user) { S = d.state; applyLang(); watchPending(); } }
   catch (x) { busy = false; render(); setStatus(x.message); }
@@ -139,15 +156,13 @@ function watchPending(tries = 0) {
   clearTimeout(pollT);
   if (!S || !S.msgs.some(isPending) || tries > 25) return;
   pollT = setTimeout(async () => {
-    if (busy || waiting) return watchPending(tries + 1);
+    if (busy || waiting || document.hidden) return watchPending(tries + 1);
     const l = lang;
     try {
       const d = await api("me"); if (!d.user || l !== lang || busy) return watchPending(tries + 1);
       if (d.state.msgs.length !== S.msgs.length) return watchPending(tries + 1); // algo novo aconteceu no meio: espera
-      const view = new Map(S.msgs.map(m => [m.id, m.showPt]));
       const sig = st => JSON.stringify(st.msgs.map(m => [m.id, !!m.fix, !!m.sug, m.pending || 0]));
-      const before = sig(S);
-      S = d.state; S.msgs.forEach(m => { if (view.get(m.id) !== undefined) m.showPt = view.get(m.id); });
+      const before = sig(S); adopt(d.state);
       const keep = main.scrollTop, atEnd = main.scrollHeight - main.scrollTop - main.clientHeight < 80;
       if (sig(S) !== before) { render(); if (!atEnd) main.scrollTop = keep; }
     } catch {}
@@ -168,20 +183,13 @@ function sysHtml() {
   const btns = { new: [["save-new", "Salvar e abrir nova"], ["force-new", "Abrir sem salvar"]], delete: [["force-delete", "Apagar"]], open: [["force-open", "Abrir mesmo assim"]] }[sys.confirm] || [];
   return `<div class="sys">${esc(sys.text)}${btns.length ? `<div class="row">${btns.map(([a, t]) => `<button data-act="${a}">${esc(t)}</button>`).join("")}<button class="alt" data-act="cancel">Cancelar</button></div>` : ""}</div>`;
 }
-async function command(name, body = {}) {
-  if (busy) return; busy = true; render();
-  try {
-    const d = await api("cmd", { cmd: name, ...body });
-    S = d.state; practice = {}; busy = false; sys = d.note ? { text: d.note, confirm: d.confirm || "" } : null;
-    if (sys && sys.confirm === "new") sys.thenNew = true;
-    render();
-  } catch (x) { busy = false; render(); setStatus(x.message); }
-}
-async function openChat(id, force) {
-  if (busy) return; busy = true; render();
-  try { const d = await api("open", { id, force: !!force }); S = d.state; practice = {}; busy = false; sys = d.note ? { text: d.note, confirm: d.confirm || "", openId: id } : null; render(); $("#set").classList.remove("on"); }
-  catch (x) { busy = false; render(); setStatus(x.message); }
-}
+const showNote = (d, more) => { sys = d.note ? { text: d.note, confirm: d.confirm || "", ...more } : null; };
+const command = (name, body = {}) => busyCall(async () => {
+  const d = await api("cmd", { cmd: name, ...body }); S = d.state; practice = {}; showNote(d);
+});
+const openChat = (id, force) => busyCall(async () => {
+  const d = await api("open", { id, force: !!force }); S = d.state; practice = {}; showNote(d, { openId: id }); $("#set").classList.remove("on");
+});
 function runSlash(text) {
   const [c, ...rest] = text.trim().split(/\s+/), arg = rest.join(" "), cmd = c.toLowerCase();
   inp.value = ""; hideMenu(); stopSpeak();
@@ -217,28 +225,30 @@ function noteHtml(m) {
   ${m.fix.corrected ? `<div class="fixed">${tx(m.fix.corrected)}${rom(m.fix.corrected_romaji)}</div><div class="row"><button class="alt" data-hear="${m.id}">Ouvir certo</button><button class="${recOn ? "rec" : ""}" data-prac="${m.id}">${recOn ? "Parar e conferir" : "Repetir em voz alta"}</button></div>` : ""}
   ${p ? `<div class="score">${p}</div>` : ""}</div>`;
 }
+// fala com o professor; quando ele responde, a resposta é lida em voz alta
 async function talk(path, body) {
-  if (busy) return; busy = true; render(); setStatus("");
-  try {
-    const d = await api(path, body); S = d.state; busy = false;
+  let said = false;
+  await busyCall(async () => {
+    adopt((await api(path, body)).state); said = true;
     if (pendingSug) { const mine = [...S.msgs].reverse().find(m => m.role === "me"); if (mine) practice[mine.id + "#sug"] = pendingSug; pendingSug = null; }
-    render(); const last = S.msgs[S.msgs.length - 1]; if (last && last.role === "ai") samSays(last.text);
-    watchPending();
-  }
-  catch (x) { busy = false; render(); setStatus(x.message); }
+  });
+  if (!said) return false;
+  const last = S.msgs[S.msgs.length - 1]; if (last && last.role === "ai") speak(last.text);
+  watchPending(); return true;
 }
+// pedidos extras numa fala (sugestões, explicar, simplificar): não travam a conversa e mantêm a rolagem
 async function extraAsk(path, body, key, after) {
   if (waiting || busy) return; waiting = key; render(); setStatus("");
   const keep = main.scrollTop;
-  try { const d = await api(path, body); const show = new Set(S.msgs.filter(m => m.showPt).map(m => m.id)); S = d.state; S.msgs.forEach(m => { if (show.has(m.id)) m.showPt = true; }); waiting = ""; render(); main.scrollTop = keep; after && after(); }
+  try { adopt((await api(path, body)).state); waiting = ""; render(); main.scrollTop = keep; after && after(); }
   catch (x) { waiting = ""; render(); main.scrollTop = keep; setStatus(x.message); }
 }
 function send(text, spoken, unsure) {
   text = String(text || "").trim(); if (!text || busy) return;
-  if (text.startsWith("/")) { handsFree = false; return runSlash(text); }
-  sys = null; handsFree = !!spoken;
-  S.msgs.push({ role: "me", id: "tmp", text, spoken }); inp.value = "";
-  talk("chat", { text, spoken: !!spoken, unsure: unsure || [] }).then(() => { if (S.msgs.some(m => m.id === "tmp")) { S.msgs = S.msgs.filter(m => m.id !== "tmp"); inp.value = text; render(); } });
+  if (text.startsWith("/")) return runSlash(text);
+  sys = null;
+  S.msgs.push({ role: "me", id: "tmp", text, spoken }); inp.value = ""; // aparece na hora; o servidor devolve a versão oficial
+  talk("chat", { text, spoken: !!spoken, unsure: unsure || [] }).then(ok => { if (!ok) { S.msgs = S.msgs.filter(m => m.id !== "tmp"); inp.value = text; render(); } });
 }
 
 // ---------- voz do Sam
@@ -270,14 +280,9 @@ async function speak(text) {
     speechSynthesis.speak(u); await done;
   } catch {}
 }
-// fala do professor (antes abria o microfone sozinho depois; desligado a pedido)
-async function samSays(text) {
-  await speak(text);
-  // o microfone não abre mais sozinho: a pessoa toca nele quando quiser falar
-}
 
 // ---------- microfone: grava, vira WAV 16 kHz e manda para o Whisper
-async function startRec(t, auto = false) {
+async function startRec(t) {
   if (rec) return stopRec();
   stopSpeak(); target = t;
   let stream;
@@ -285,29 +290,26 @@ async function startRec(t, auto = false) {
   catch { setStatus("Microfone bloqueado. Libere o microfone para este site nas permissões do navegador."); return; }
   const ctx = new (window.AudioContext || window.webkitAudioContext)(); await ctx.resume();
   const src = ctx.createMediaStreamSource(stream), node = ctx.createScriptProcessor(4096, 1, 1), chunks = [];
-  const r = { stream, ctx, src, node, chunks, rate: ctx.sampleRate, t0: Date.now(), heard: false, quietSince: 0, auto };
+  const r = { stream, ctx, src, node, chunks, rate: ctx.sampleRate, t0: Date.now(), heard: false, quietSince: 0 };
   node.onaudioprocess = e => {
     const d = e.inputBuffer.getChannelData(0); chunks.push(new Float32Array(d));
     let sum = 0; for (let i = 0; i < d.length; i += 4) sum += d[i] * d[i];
     const rms = Math.sqrt(sum / (d.length / 4)); mic.style.setProperty("--lvl", Math.min(1, rms * 8).toFixed(2));
     const now = Date.now();
     if (rms > 0.025) { r.heard = true; r.quietSince = 0; } else if (r.heard && !r.quietSince) r.quietSince = now;
-    if (now - r.t0 > 30000 || (S.settings.auto && r.heard && r.quietSince && now - r.quietSince > 1800) || (r.auto && !r.heard && now - r.t0 > 10000)) stopRec();
+    // para sozinho: 30 s no máximo, ou 1,8 s de silêncio depois de falar (se "Enviar sozinho" estiver ligado)
+    if (now - r.t0 > 30000 || (S.settings.auto && r.heard && r.quietSince && now - r.quietSince > 1800)) stopRec();
   };
   src.connect(node); node.connect(ctx.destination);
   rec = r; mic.classList.add("on");
-  setStatus(t.startsWith("sug:") ? "Fale a resposta… toque em Parar ao terminar." : t !== "chat" ? "Repita a frase… toque em Parar ao terminar." : auto ? "Sua vez! Ouvindo… (toque no microfone para parar o modo voz)" : "Ouvindo… toque no microfone para parar.");
+  setStatus(t.startsWith("sug:") ? "Fale a resposta… toque em Parar ao terminar." : t !== "chat" ? "Repita a frase… toque em Parar ao terminar." : "Ouvindo… toque no microfone para parar.");
   render();
 }
 async function stopRec() {
   const r = rec; if (!r) return; rec = null; mic.classList.remove("on"); mic.style.removeProperty("--lvl");
   try { r.node.disconnect(); r.src.disconnect(); r.stream.getTracks().forEach(x => x.stop()); await r.ctx.close(); } catch {}
   render();
-  if (!r.heard) {
-    if (r.auto) { handsFree = false; setStatus("Fechei o microfone porque ninguém falou. Toque nele para continuar."); }
-    else setStatus("Não ouvi nada. Tente de novo, mais perto do microfone.");
-    return;
-  }
+  if (!r.heard) return setStatus("Não ouvi nada. Tente de novo, mais perto do microfone.");
   setStatus("Entendendo o que você disse…");
   try {
     const d = await api("stt", toWav(r.chunks, r.rate), true); setStatus("");
@@ -351,22 +353,16 @@ const toHira = t => String(t).replace(/[\u30a1-\u30f6]/g, c => String.fromCharCo
 // partículas は/へ/を soam "wa/e/o": o reconhecimento escreve わ/え/お, então os dois lados são comparados pelo som
 const jnorm = t => toHira(String(t).normalize("NFKC")).toLowerCase().replace(/[\s。、．，！？!?.,「」『』（）()・〜~…:：;；"'＂]/g, "").replace(/は/g, "わ").replace(/へ/g, "え").replace(/を/g, "お");
 function gradeJa(t, said) {
-  const segs = []; let last = 0; const re = /\{([^{}]*)\}/g; let x;
-  const pushPlain = str => [...str].forEach(ch => segs.push({ show: esc(ch), base: jnorm(ch), read: jnorm(ch) }));
-  while ((x = re.exec(t))) {
-    const chunk = t.slice(last, x.index), k = chunk.match(KANJI_END);
-    if (k) { pushPlain(chunk.slice(0, k.index)); segs.push({ show: `<ruby>${esc(k[0])}<rt>${esc(x[1])}</rt></ruby>`, base: jnorm(k[0]), read: jnorm(x[1]) }); }
-    else pushPlain(chunk);
-    last = re.lastIndex;
-  }
-  pushPlain(t.slice(last));
+  // cada caractere comum é um pedaço; cada kanji com leitura também (vale o kanji ou a leitura)
+  const segs = rubyParts(t).flatMap(p => p.kanji ? [{ show: rubyHtml(p), base: jnorm(p.kanji), read: jnorm(p.read) }] : [...p.text].map(ch => ({ show: esc(ch), base: jnorm(ch), read: jnorm(ch) })));
   const h = jnorm(said), n = segs.length, L = h.length;
   const f = Array.from({ length: n + 1 }, () => new Array(L + 1).fill(0)), how = Array.from({ length: n + 1 }, () => new Array(L + 1).fill(null));
   for (let i = n - 1; i >= 0; i--) for (let j = L; j >= 0; j--) {
     const sg = segs[i]; let best = f[i + 1][j], mv = ["skip"];
     if (!sg.base) { f[i][j] = f[i + 1][j]; how[i][j] = ["free"]; continue; }
     if (j < L && f[i][j + 1] > best) { best = f[i][j + 1]; mv = ["extra"]; }
-    for (const w of new Set([sg.base, sg.read])) if (w && h.startsWith(w, j) && 1 + f[i + 1][j + w.length] > best) { best = 1 + f[i + 1][j + w.length]; mv = ["hit", w.length]; }
+    // acerto vale pelo tamanho do que foi ouvido: assim "わたし" casa com 私, e não só com a partícula は (わ)
+    for (const w of new Set([sg.base, sg.read])) if (w && h.startsWith(w, j) && w.length + f[i + 1][j + w.length] > best) { best = w.length + f[i + 1][j + w.length]; mv = ["hit", w.length]; }
     f[i][j] = best; how[i][j] = mv;
   }
   const hit = new Set(); let i = 0, j = 0;
@@ -412,34 +408,36 @@ const prefs = [["#pFuri", "furi"], ["#pRomaji", "romaji"], ["#pPt", "ptAlways"],
 for (const [sel, key] of prefs) $(sel).addEventListener("change", e => { P[key] = e.target.checked; store.set("jaPrefs", P); applyLang(); });
 inp.addEventListener("blur", () => setTimeout(hideMenu, 200));
 mic.addEventListener("click", () => startRec("chat"));
+const find = id => S.msgs.find(m => m.id === id);
+const toggleRec = key => rec && target === key ? stopRec() : startRec(key);
+const ACTS = { // respostas aos avisos do chat (salvar, apagar, abrir…)
+  "save-new": () => command("save").then(() => command("new", { force: true })),
+  "force-new": () => command("new", { force: true }),
+  "force-delete": () => command("delete", { force: true }),
+  "force-open": openId => openChat(openId, true)
+};
+// cada botão do chat diz o que faz por um atributo data-*; a primeira chave presente decide
+const CLICKS = {
+  theme: v => { const [, , en] = THEMES[+v]; sys = null; talk("theme", { topic: en || pick(THEMES.filter(t => t[2]))[2] + " (surprise topic)" }); },
+  act: v => { const openId = sys && sys.openId; sys = null; ACTS[v] ? ACTS[v](openId) : render(); },
+  sugask: v => extraAsk("sug", { id: v }, "ask" + v),
+  moresug: v => extraAsk("moresug", { id: v }, "sug" + v),
+  sughear: v => speak(sugOf(v)?.text),
+  sugsay: v => toggleRec(v),
+  sugtype: v => { const x = sugOf(v); if (x) { inp.value = lang === "ja" ? plainJ(x.text) : x.text; inp.focus(); } },
+  say: v => speak(find(v)?.text),
+  saysimple: v => speak(find(v)?.simple?.simple_en),
+  simple: v => extraAsk("simplify", { id: v }, v, () => speak(find(v)?.simple?.simple_en)),
+  explain: (v, b) => extraAsk("explain", { id: v, idx: +b.dataset.idx }, v + ":" + b.dataset.idx),
+  pt: v => { const m = find(v); if (m) { m.showPt = !showPtOf(m); render(); } },
+  hear: v => speak(find(v)?.fix?.corrected),
+  prac: v => toggleRec(v)
+};
 chat.addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
-  const find = id => S.msgs.find(m => m.id === id);
-  if (b.id === "go") { sys = null; talk("chat", {}); }
-  else if (b.dataset.theme !== undefined) {
-    const [, pt, en] = THEMES[+b.dataset.theme]; sys = null;
-    talk("theme", { topic: en || pick(THEMES.filter(t => t[2]))[2] + " (surprise topic)" || pt });
-  }
-  else if (b.dataset.act) {
-    const a = b.dataset.act, openId = sys && sys.openId; sys = null;
-    if (a === "save-new") command("save").then(() => command("new", { force: true }));
-    else if (a === "force-new") command("new", { force: true });
-    else if (a === "force-delete") command("delete", { force: true });
-    else if (a === "force-open") openChat(openId, true);
-    else render();
-  }
-  else if (b.dataset.sugask) extraAsk("sug", { id: b.dataset.sugask }, "ask" + b.dataset.sugask);
-  else if (b.dataset.moresug) extraAsk("moresug", { id: b.dataset.moresug }, "sug" + b.dataset.moresug);
-  else if (b.dataset.sughear) speak(sugOf(b.dataset.sughear)?.text);
-  else if (b.dataset.sugsay) { if (rec && target === b.dataset.sugsay) stopRec(); else startRec(b.dataset.sugsay); }
-  else if (b.dataset.sugtype) { const x = sugOf(b.dataset.sugtype); if (x) { inp.value = lang === "ja" ? plainJ(x.text) : x.text; inp.focus(); } }
-  else if (b.dataset.say) speak(find(b.dataset.say)?.text);
-  else if (b.dataset.saysimple) speak(find(b.dataset.saysimple)?.simple?.simple_en);
-  else if (b.dataset.simple) extraAsk("simplify", { id: b.dataset.simple }, b.dataset.simple, () => { const m = find(b.dataset.simple); if (m && m.simple) speak(m.simple.simple_en); });
-  else if (b.dataset.explain) extraAsk("explain", { id: b.dataset.explain, idx: +b.dataset.idx }, b.dataset.explain + ":" + b.dataset.idx);
-  else if (b.dataset.pt) { const m = find(b.dataset.pt); if (m) { m.showPt = !showPtOf(m); render(); } }
-  else if (b.dataset.hear) speak(find(b.dataset.hear)?.fix?.corrected);
-  else if (b.dataset.prac) { if (rec && target === b.dataset.prac) stopRec(); else startRec(b.dataset.prac); }
+  if (b.id === "go") { sys = null; talk("chat", {}); return; }
+  const k = Object.keys(CLICKS).find(k => b.dataset[k] !== undefined);
+  if (k) CLICKS[k](b.dataset[k], b);
 });
 $("#meBtn").addEventListener("click", () => { const on = $("#set").classList.toggle("on"); $("#meBtn").setAttribute("aria-expanded", on); });
 const saveSettings = () => api("settings", S.settings).catch(x => setStatus(x.message));
@@ -448,7 +446,6 @@ $("#rate").addEventListener("input", e => { S.settings.rate = +e.target.value; $
 $("#rate").addEventListener("change", saveSettings);
 $("#auto").addEventListener("change", e => { S.settings.auto = e.target.checked; saveSettings(); });
 $("#skip").addEventListener("click", () => { if (S.msgs.length) talk("skip", {}); });
-const pick = a => a[Math.floor(Math.random() * a.length)];
 $("#reset").addEventListener("click", () => { $("#set").classList.remove("on"); stopSpeak(); command("new"); });
 // conversas salvas (Ajustes)
 $("#savedBox").addEventListener("toggle", async e => {
