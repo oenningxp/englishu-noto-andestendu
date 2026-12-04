@@ -303,7 +303,7 @@ async function speak(text, rage = 0, quiz = false) {
   if (!text) return; stopSpeak();
   const gen = speakGen, rate = Math.min(1.6, S.settings.rate * (rage === 2 ? 1.12 : 1));
   // no quiz a palavra japonesa vem sozinha (sem frase em volta): lê pela leitura, que é o que a pessoa precisa ouvir
-  if (lang === "ja") text = quiz ? plainJ(text.replace(/\p{Script=Han}+[\p{Script=Hiragana}]*\{([^{}]*)\}/gu, "$1")) : plainJ(text);
+  if (lang === "ja") text = quiz ? plainJ(text.replace(/\p{Script=Han}+\{([^{}]*)\}/gu, "$1")) : plainJ(text);
   if (quiz) { // voz do aparelho, um pedaço por vez
     try { for (const p of quizParts(text)) { if (gen !== speakGen) return; await sayOnce(p.txt, VOICE_LANG[p.l], p.l === "pt" ? rate : S.settings.rate, p.l === "pt" ? rage : 0); } } catch {}
     return;
