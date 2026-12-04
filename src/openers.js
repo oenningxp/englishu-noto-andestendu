@@ -30,3 +30,12 @@ export function opener(lang, nick = "") {
     suggestions: lang === "ja" ? o.sug.map(x => ({ text: x[0], romaji: x[1], pt: x[2] })) : [] // sugestões só no japonês
   };
 }
+
+// modo bravo (quiz): primeira pergunta pronta, sem esperar a IA
+const QUIZ_WORDS = ["carne", "água", "cachorro", "gato", "casa", "cerveja", "dinheiro", "trabalho", "banheiro", "comida", "amigo", "carro", "pão", "chuva", "obrigado", "bom dia", "eu estou cansado", "cadê o banheiro?"];
+const QUIZ_HI = ["Ah, você de novo. Vamos ver se aprendeu alguma coisa.", "Tá. Senta aí e não me faz passar vergonha.", "Aff, mais uma aula com você. Bora logo."];
+const QUIZ_PT = { en: "inglês", ja: "japonês", es: "espanhol" };
+export function quizOpener(lang) {
+  const reply = `${pick(QUIZ_HI)} Como se diz "${pick(QUIZ_WORDS)}" em ${QUIZ_PT[lang] || "inglês"}?`;
+  return { reply, reply_pt: "", topic_pt: "Quiz bravo", suggestions: [], quiz: true };
+}

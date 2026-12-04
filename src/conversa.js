@@ -3,9 +3,9 @@
 import { randomToken } from "./auth.js";
 import { json, fail } from "./http.js";
 import { loadState, saveState, blank, fresh, spendQuota, isOwner, spDay } from "./db.js";
-import { askReply, askCheck, askSug, askMoreSug, askExplain, askSimplify, aiFailure } from "./ai.js";
+import { isAngry, askReply, askCheck, askSug, askMoreSug, askExplain, askSimplify, aiFailure } from "./ai.js";
 import { transcribe, serverVoice, VOICES, MAX_AUDIO } from "./voice.js";
-import { opener } from "./openers.js";
+import { opener, quizOpener } from "./openers.js";
 
 const MAX_SAVED = 30;
 const brDate = () => spDay().split("-").reverse().join("/");
@@ -31,15 +31,17 @@ export async function talk(c, kind) {
     else if (st.msgs.length) fail(400, "Mensagem vazia.");
     else {
       // "Começar conversa": primeira fala pronta, sem esperar a IA (nem gastar cota)
-      const o = opener(c.lang, s.nick);
+      const o = isAngry(st) ? quizOpener(c.lang) : opener(c.lang, s.nick);
       st.topic = o.topic_pt;
-      st.msgs.push({ role: "ai", id: "m" + (++st.n), text: o.reply, pt: o.reply_pt, ...(o.romaji ? { romaji: o.romaji } : {}), ...(o.suggestions.length ? { sug: o.suggestions } : {}) });
+      st.msgs.push({ role: "ai", id: "m" + (++st.n), text: o.reply, pt: o.reply_pt, ...(o.romaji ? { romaji: o.romaji } : {}), ...(o.suggestions.length ? { sug: o.suggestions } : {}), ...(o.quiz ? { quiz: true } : {}) });
       return commit(c, st);
     }
   }
   await spendQuota(env, s);
   const last = st.msgs[st.msgs.length - 1];
-  const learner = last && last.role === "me" && !extra ? last : null;
+  const quiz = isAngry(st);
+  // no quiz bravo o próprio professor julga a resposta: não tem correção separada
+  const learner = last && last.role === "me" && !extra && !quiz ? last : null;
   // a correção começa junto com a resposta (em paralelo); a pessoa só espera a resposta
   const checkP = learner ? askCheck(env, T, s.nick, st, unsure, s.id).catch(e => { console.error(e); return null; }) : null;
   let r;
@@ -48,7 +50,7 @@ export async function talk(c, kind) {
   if (!r) fail(502, `O ${T.name} se enrolou na resposta. Tente de novo.`);
   if (r.topic_pt) st.topic = r.topic_pt;
   if (r.level) st.level = r.level;
-  st.msgs.push({ role: "ai", id: "m" + (++st.n), text: r.reply, pt: r.reply_pt, ...(r.romaji ? { romaji: r.romaji } : {}), ...(r.rage ? { rage: r.rage } : {}) });
+  st.msgs.push({ role: "ai", id: "m" + (++st.n), text: r.reply, pt: r.reply_pt, ...(r.romaji ? { romaji: r.romaji } : {}), ...(r.rage ? { rage: r.rage } : {}), ...(quiz ? { quiz: true } : {}) });
   if (learner) learner.pending = Date.now();
   const res = await commit(c, st);
   if (!checkP) return res;

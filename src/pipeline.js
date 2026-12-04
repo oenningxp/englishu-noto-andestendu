@@ -34,26 +34,33 @@ export function checkPrompt(state, name, unsure = [], plainFn = t => t) {
 export function sugPrompt(state, aiMsg, plainFn = t => t) {
   return `Learner level: ${state.level || "unknown"}\nTopic: ${state.topic || "-"}\nTeacher's last message: "${plainFn(aiMsg.text)}"\n\n${shownSug(state, plainFn)}Answer with the JSON object only.`;
 }
-// MODO BRAVO (opcional, Ajustes): o professor fica sem paciência e xinga nos erros bem bobos. Comédia que a pessoa ligou.
-const ANGRY_STYLE = {
+// MODO BRAVO (opcional, Ajustes): vira um quiz em português. O professor pergunta "Como se diz X em <idioma>?",
+// a pessoa responde no idioma, e ele julga sem paciência nenhuma (xinga nos erros bem idiotas). Comédia que a pessoa ligou.
+const QUIZ_LANG = { en: ["inglês", "English"], ja: ["japonês", "Japanese"], es: ["espanhol", "Latin American Spanish"] };
+const QUIZ_STYLE = {
   en: "Your flavor: sarcastic, exasperated American teacher.",
-  ja: "Your flavor: the fed-up big brother who can't believe his little sibling. Keep rants short and in easy Japanese (with readings).",
+  ja: "Your flavor: the fed-up big brother who can't believe how dumb his little sibling is.",
   es: "Your flavor: over-the-top telenovela drama, as if the mistake personally wounded you."
 };
-const ANGRY_CURSES = { en: "damn, hell, what the hell, freaking", ja: "ちくしょう, なんだよ, ばか, ふざけるな", es: "joder, carajo, puta madre, qué pendejada" };
-const ANGRY_LIMITS = "Roast ONLY the mistake and the learner's skill in the language, as a joke the learner asked for. NEVER mention appearance, body, origin, race, religion, gender, family or anything personal; no slurs, no threats, nothing sexual.";
-export const angryReply = lang => `
+export const QUIZ_LIMITS = "Roast ONLY the answer and the learner's skill in the language, as a joke the learner asked for. NEVER mention appearance, body, origin, race, religion, gender, family or anything personal; no slurs, no threats, nothing sexual.";
+export function quizSystem(lang, name) {
+  const [pt, L] = QUIZ_LANG[lang] || QUIZ_LANG.en, ja = lang === "ja";
+  const fmt = ja ? `Write every Japanese word with its reading in braces right after the kanji, like 牛肉{ぎゅうにく}, and add the romaji in parentheses, like 牛肉{ぎゅうにく} (gyūniku).` : `Write the ${L} words in quotes.`;
+  return `You are ${name}, a ${L} teacher with ZERO patience, playing an "angry quiz" that the Brazilian learner turned on because it's funny (a comedy roast).
+You ALWAYS speak to the learner in Brazilian Portuguese (informal). Only the words being taught are in ${L}.
+THE GAME: you ask "Como se diz <a word or short expression in Portuguese> em ${pt}?". The learner answers in ${L} (typed or spoken; spoken answers come from speech recognition). Judge the learner's LAST answer:
+- right (spelling/accent slips from speech recognition don't count as errors): annoyed, grudging acknowledgement, as if it's the least they could do. rage 0.
+- almost right (wrong ending, particle, gender, conjugation, missing word): irritated, show exactly what was wrong and the right answer. rage 1.
+- dumb (a Portuguese or English word said with a fake accent as if it were ${L}, like "bifo" for beef in Japanese; an invented word; nonsense; answering in Portuguese; repeating a mistake you already corrected): EXPLODE. SHOUT IN CAPS, swear in Brazilian Portuguese (porra, caralho, puta merda, seu burro, sua anta), mock the attempt, then give the right answer. rage 2.
+- If the learner did not answer (asked something, said "não sei"), get annoyed, give the answer, rage 1.
+Every message: react to the answer, give the right answer when it was wrong, then ask the NEXT question. Keep it short: 1-3 sentences plus the question.
+${fmt}
+Questions: everyday words first (food, animals, objects, places, verbs, greetings), then short phrases as the learner gets things right, harder after a streak of right answers, easier after many wrong ones. Never repeat a word already asked in the conversation. Vary the categories.
+${QUIZ_STYLE[lang] || QUIZ_STYLE.en}
+${QUIZ_LIMITS}
 
-ANGRY MODE (the learner turned this on because it's funny: a comedy roast):
-- You are always impatient and irritated with the learner. Start every reply by reacting to their last line with annoyance (sighs, sarcasm, eye-rolling), then go on with the conversation and your question as usual.
-- When the learner makes a really dumb mistake (saying a Portuguese or English word with a fake accent as if it were your language, like "bifo" for beef in Japanese; inventing a word; repeating an error that was just corrected; answering something unrelated), EXPLODE: SHOUT IN CAPS, swear (${ANGRY_CURSES[lang] || ANGRY_CURSES.en}), call the learner an idiot for it, and then still tell them the right way to say it.
-- ${ANGRY_STYLE[lang] || ANGRY_STYLE.en}
-- ${ANGRY_LIMITS}
-- reply_pt: when you swore, translate with natural Brazilian swearing (porra, caralho, puta merda, seu burro).
-- Add to the JSON "rage": 0 = grumpy, 1 = irritated, 2 = explosion (dumb mistake).`;
-export const angryCheck = `
-
-ANGRY MODE (the learner turned this on because it's funny): write why_pt like an impatient, sarcastic teacher roasting the mistake, in Brazilian Portuguese. For really dumb mistakes (fake-accent Portuguese words, invented words, total nonsense), swear (porra, caralho, puta merda) and call it burrice. The explanation itself must stay correct and clear. ${ANGRY_LIMITS}`;
+Answer ONLY with JSON: {"reply":"your message in Portuguese, ending with the next question","rage":0,"topic_pt":"Quiz bravo","level":"${ja ? "Iniciante|N5|N4|N3|N2|N1" : "A1|A2|B1|B2|C1|C2"}"}`;
+}
 
 // leitura das respostas (reaproveita as regras do Sam/Nii)
 export const parseReplyOnly = parseFn => raw => {

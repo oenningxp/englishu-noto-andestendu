@@ -123,7 +123,7 @@ function render() {
       : lang === "ja"
       ? `<h2>Pronto pra conversar com o Nii?</h2><p>O Nii é o seu irmão mais velho japonês e começa do zero com você. Tudo vem com furigana, romaji e tradução. Pode responder falando, em japonês ou digitando em romaji.</p>`
       : `<h2>Pronto pra conversar com o Sam?</h2><p>Ele escolhe o assunto e puxa papo em inglês americano. Responda falando ou digitando; os deslizes aparecem corrigidos logo abaixo da sua fala.</p>`;
-    chat.innerHTML = `<div class="start">${intro}<button class="big" id="go" ${busy ? "disabled" : ""}>Começar conversa</button><p class="hint">Quer escolher o assunto? Digite <b>/theme</b>. Todos os comandos: <b>/help</b></p></div>${lang === "ja" && !sys ? `<div class="sys">Dica: o Nii funciona melhor no Google Chrome, por causa do suporte nativo do Google ao japonês (voz e reconhecimento).</div>` : ""}${sysHtml()}`;
+    chat.innerHTML = `<div class="start">${intro}<button class="big" id="go" ${busy ? "disabled" : ""}>${S.settings.angry ? "Começar quiz bravo 😡" : "Começar conversa"}</button><p class="hint">Quer escolher o assunto? Digite <b>/theme</b>. Todos os comandos: <b>/help</b></p></div>${lang === "ja" && !sys ? `<div class="sys">Dica: o Nii funciona melhor no Google Chrome, por causa do suporte nativo do Google ao japonês (voz e reconhecimento).</div>` : ""}${sysHtml()}`;
     return;
   }
   chat.innerHTML = S.msgs.map(m => m.role === "ai"
@@ -137,7 +137,7 @@ const showPtOf = m => m.showPt ?? (lang === "ja" && P.ptAlways);
 // sugestões de resposta (só na última fala do professor)
 const sugOn = () => lang === "ja" && store.get("sug_" + lang, true); // sugestões só no japonês (Nii)
 function sugHtml(m) {
-  if (!sugOn()) return "";
+  if (!sugOn() || m.quiz) return ""; // no quiz bravo não tem sugestão (a graça é errar)
   if (!m.sug || !m.sug.length) return `<div class="sugs"><button class="ib sugask" data-sugask="${m.id}">${waiting === "ask" + m.id ? "Criando sugestões…" : "Mostrar sugestões de resposta"}</button></div>`;
   return `<div class="sugs"><span class="lbl">Você pode responder (toque em Falar e repita):</span>${m.sug.map((x, k) => {
     const key = "sug:" + m.id + ":" + k, on = rec && target === key;
@@ -150,7 +150,7 @@ function aiHtml(m) {
   const sp = showPtOf(m);
   // modo bravo: fala irritada (1) ou explosão (2); a tela treme só na primeira vez que a explosão aparece
   const rage = m.rage ? ` rage r${m.rage}${m.rage === 2 && !shook.has(m.id) ? (shook.add(m.id), " shake") : ""}` : "";
-  return `<div class="msg ai${rage}"><div class="bub">${tx(m.text)}${rom(m.romaji)}</div><div class="tools"><button data-say="${m.id}">Ouvir de novo</button>${m.simple ? "" : `<button data-simple="${m.id}">${waiting === m.id ? "Simplificando…" : "Não entendi"}</button>`}${m.pt ? `<button data-pt="${m.id}">${sp ? "Esconder tradução" : "Tradução"}</button>` : ""}</div>${sp && m.pt ? `<div class="pt">${esc(m.pt)}</div>` : ""}${m.simple ? `<div class="simple"><span class="lbl">Mais simples</span><span class="en">${tx(m.simple.simple_en)}</span>${rom(m.simple.romaji)}${m.simple.hint_pt ? `<span class="why">${esc(m.simple.hint_pt)}</span>` : ""}<div class="tools"><button data-saysimple="${m.id}">Ouvir</button></div></div>` : ""}</div>`;
+  return `<div class="msg ai${rage}"><div class="bub">${tx(m.text)}${rom(m.romaji)}</div><div class="tools"><button data-say="${m.id}">Ouvir de novo</button>${m.simple || m.quiz ? "" : `<button data-simple="${m.id}">${waiting === m.id ? "Simplificando…" : "Não entendi"}</button>`}${m.pt ? `<button data-pt="${m.id}">${sp ? "Esconder tradução" : "Tradução"}</button>` : ""}</div>${sp && m.pt ? `<div class="pt">${esc(m.pt)}</div>` : ""}${m.simple ? `<div class="simple"><span class="lbl">Mais simples</span><span class="en">${tx(m.simple.simple_en)}</span>${rom(m.simple.romaji)}${m.simple.hint_pt ? `<span class="why">${esc(m.simple.hint_pt)}</span>` : ""}<div class="tools"><button data-saysimple="${m.id}">Ouvir</button></div></div>` : ""}</div>`;
 }
 
 // correções e sugestões chegam alguns segundos depois da resposta: busca de novo até ficarem prontas
@@ -236,7 +236,7 @@ async function talk(path, body) {
     if (pendingSug) { const mine = [...S.msgs].reverse().find(m => m.role === "me"); if (mine) practice[mine.id + "#sug"] = pendingSug; pendingSug = null; }
   });
   if (!said) return false;
-  const last = S.msgs[S.msgs.length - 1]; if (last && last.role === "ai") speak(last.text, last.rage);
+  const last = S.msgs[S.msgs.length - 1]; if (last && last.role === "ai") speakMsg(last);
   watchPending(); return true;
 }
 // pedidos extras numa fala (sugestões, explicar, simplificar): não travam a conversa e mantêm a rolagem
@@ -258,13 +258,14 @@ function send(text, spoken, unsure) {
 const audioCache = new Map(); let player = null;
 function stopSpeak() { try { player && player.pause(); } catch {} try { speechSynthesis.cancel(); } catch {} }
 // fala o texto; a promessa termina quando a fala acaba (ou é interrompida)
-// rage (modo bravo): 2 = berro, fala mais rápido e mais agudo
-async function speak(text, rage = 0) {
+// modo bravo: o quiz fala em português (quiz) e a explosão (rage 2) sai mais rápida e aguda, tipo berro
+const speakMsg = m => m && speak(m.text, m.rage, m.quiz);
+async function speak(text, rage = 0, quiz = false) {
   if (!text) return; stopSpeak();
   const fast = rage === 2 ? 1.15 : 1;
   if (lang === "ja") text = plainJ(text);
   const key = lang + "|" + text;
-  if (S.settings.voice === "server" && (lang === "en" || lang === "es")) {
+  if (S.settings.voice === "server" && !quiz && (lang === "en" || lang === "es")) {
     try {
       let url = audioCache.get(key);
       if (!url) { url = URL.createObjectURL(await api("tts", { text })); audioCache.set(key, url); }
@@ -274,13 +275,13 @@ async function speak(text, rage = 0) {
     } catch { /* cai para a voz do aparelho */ }
   }
   try {
-    const L = ({ ja: "ja-JP", es: "es-MX" })[lang] || "en-US";
+    const L = quiz ? "pt-BR" : ({ ja: "ja-JP", es: "es-MX" })[lang] || "en-US";
     const u = new SpeechSynthesisUtterance(text); u.lang = L; u.rate = Math.min(1.6, S.settings.rate * fast); if (rage === 2) { u.pitch = 1.35; u.volume = 1; }
     const voices = speechSynthesis.getVoices(), same = v => v.lang === L || v.lang === L.replace("-", "_");
     // prefere as vozes mais naturais (Google / "Natural" / "Online") do idioma
     const good = v => /google|natural|online|premium|enhanced/i.test(v.name);
     const v = voices.find(v => same(v) && good(v)) || voices.find(same) || voices.find(v => v.lang.toLowerCase().startsWith(L.slice(0, 2))); if (v) u.voice = v;
-    if (lang === "ja" && voices.length && !v) setStatus("Sem voz japonesa no aparelho. No Android: Configurações → Idioma → Saída de texto para fala → Google → instalar Japonês.");
+    if (lang === "ja" && !quiz && voices.length && !v) setStatus("Sem voz japonesa no aparelho. No Android: Configurações → Idioma → Saída de texto para fala → Google → instalar Japonês.");
     const done = new Promise(res => { u.onend = res; u.onerror = res; setTimeout(res, 2000 + text.length * 120); });
     speechSynthesis.speak(u); await done;
   } catch {}
@@ -430,7 +431,7 @@ const CLICKS = {
   sughear: v => speak(sugOf(v)?.text),
   sugsay: v => toggleRec(v),
   sugtype: v => { const x = sugOf(v); if (x) { inp.value = lang === "ja" ? plainJ(x.text) : x.text; inp.focus(); } },
-  say: v => speak(find(v)?.text, find(v)?.rage),
+  say: v => speakMsg(find(v)),
   saysimple: v => speak(find(v)?.simple?.simple_en),
   simple: v => extraAsk("simplify", { id: v }, v, () => speak(find(v)?.simple?.simple_en)),
   explain: (v, b) => extraAsk("explain", { id: v, idx: +b.dataset.idx }, v + ":" + b.dataset.idx),
@@ -450,7 +451,7 @@ $("#voice").addEventListener("change", e => { S.settings.voice = e.target.value;
 $("#rate").addEventListener("input", e => { S.settings.rate = +e.target.value; $("#rateV").textContent = S.settings.rate + "x"; });
 $("#rate").addEventListener("change", saveSettings);
 $("#auto").addEventListener("change", e => { S.settings.auto = e.target.checked; saveSettings(); });
-$("#angry").addEventListener("change", e => { S.settings.angry = e.target.checked; saveSettings(); setStatus(e.target.checked ? "Modo bravo ligado. Erre por sua conta e risco. 😡" : "Modo bravo desligado. O professor voltou a ter paciência."); });
+$("#angry").addEventListener("change", e => { S.settings.angry = e.target.checked; saveSettings(); setStatus(e.target.checked ? "Modo bravo ligado: o professor vira um quiz em português (\"como se diz…?\") e perde a paciência quando você erra. 😡" : "Modo bravo desligado. Voltou a conversa normal."); });
 $("#skip").addEventListener("click", () => { if (S.msgs.length) talk("skip", {}); });
 $("#reset").addEventListener("click", () => { $("#set").classList.remove("on"); stopSpeak(); command("new"); });
 // conversas salvas (Ajustes)

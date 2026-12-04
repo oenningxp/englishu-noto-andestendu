@@ -192,6 +192,8 @@ for (const u of ["leticia", "isabella", "liane", "manoel", "vitoria", "maria", "
 }
 // modo bravo fica salvo nos ajustes
 { const r = await call("settings", { voice: "phone", rate: 1, auto: true, angry: true }); assert.equal(r.data.settings.angry, true); }
+// com o modo bravo ligado, a conversa nova começa com a pergunta do quiz em português, sem gastar IA
+{ await call("cmd", { cmd: "clear" }); const r = await call("chat", {}); const m = r.data.state.msgs[0]; assert.ok(m.quiz && /Como se diz/.test(m.text), m.text); }
 // a conta local apagada não entra mais
 cookie = ""; assert.equal((await call("login", { username: "victor", password: "123456" })).status, 401);
 console.log("worker ok");
